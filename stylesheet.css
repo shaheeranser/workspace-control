@@ -1,0 +1,15 @@
+.workspace-control-tile {
+  padding: 0;
+}
+
+.workspace-control-tile:hover {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+.workspace-control-tile:active {
+  background-color: rgba(255, 255, 255, 0.3);
+}
+
+.workspace-control-tile-icon {
+  color: #ffffff;
+}
