@@ -1,15 +1,81 @@
-.workspace-control-tile {
-  padding: 0;
+.workspace-control-strip {
+  spacing: 10px;
 }
 
-.workspace-control-tile:hover {
-  background-color: rgba(255, 255, 255, 0.22);
+.workspace-control-strip:ltr {
+  padding-right: 72px;
 }
 
-.workspace-control-tile:active {
-  background-color: rgba(255, 255, 255, 0.3);
+.workspace-control-strip:rtl {
+  padding-left: 72px;
 }
 
-.workspace-control-tile-icon {
+.workspace-control-strip .workspace-thumbnail {
+  border-radius: 8px;
+  border: 1px solid rgba(239, 244, 252, 0.22);
+  background-color: #292e39;
+}
+
+.workspace-control-strip .workspace-thumbnail-indicator {
+  border-radius: 10px;
+  border-width: 2px;
+}
+
+.workspace-control-caption,
+.workspace-control-close,
+.workspace-control-add,
+.workspace-control-drag {
+  color: #d7deeb;
+  background-color: #252a34;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.workspace-control-caption {
+  font-size: 10pt;
+  font-weight: 500;
+  padding: 0 4px;
+}
+
+.workspace-control-caption:checked {
+  color: #f5f7fc;
+  background-color: #36465d;
+}
+
+.workspace-control-close {
+  border-radius: 12px;
+}
+
+.workspace-control-add {
+  min-width: 36px;
+  min-height: 32px;
+  border-color: rgba(239, 244, 252, 0.24);
+  border-radius: 12px;
+  color: #f5f7fc;
+}
+
+.workspace-control-caption:hover,
+.workspace-control-close:hover,
+.workspace-control-add:hover {
   color: #ffffff;
+  background-color: #424d61;
+}
+
+.workspace-control-caption:focus,
+.workspace-control-close:focus,
+.workspace-control-add:focus {
+  border-color: #f5f7fc;
+}
+
+.workspace-control-drag {
+  padding: 4px 8px;
+  border-color: #a6bbd8;
+}
+
+.workspace-control-add:insensitive {
+  color: #a0abbe;
+}
+
+.workspace-control-picker .window-caption {
+  background-color: #252a34;
 }

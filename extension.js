@@ -1,349 +1,139 @@
-import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
-import GLib from 'gi://GLib';
-import St from 'gi://St';
-
-import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as WorkspaceThumbnail from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
 
 import {Workspaces} from './workspaces.js';
-const TILE_GAP = 6;
-const APP_GRID_STATE = 2;
+import {WorkspaceStrip} from './workspaceStrip.js';
 
-export default class WorkspaceControlExtension extends Extension {
+const {APP_GRID, WINDOW_PICKER} = ControlsState;
+const FRAME_CLASS = 'workspace-control-picker';
+
+export default class WorkspaceControl extends Extension {
     enable() {
-        this._disabling = false;
-        this._workspaces = new Workspaces();
-        this._wm = this._workspaces.manager;
-        this._settings = this._workspaces.settings;
-        this._mutterSettings = new Gio.Settings({schema_id: 'org.gnome.mutter'});
+        const controls = Main.overview._overview.controls;
+        this._controls = controls;
+        this._dockIcons = new Map();
+        this._workspaceStrip = new WorkspaceStrip(controls._thumbnailsBox, new Workspaces());
+        this._patchOverviewLayout();
 
-        this._connections = [];
-        this._positionId = 0;
-        this._settleId = 0;
-        this._initRetryId = 0;
-        this._onStateChangedId = 0;
-        this._appGrid = false;
-        this._initialized = false;
-        this._initTries = 0;
-        this._loggedPosition = false;
-
-        log('[workspace-control] enable');
-        this._tryInit();
+        const sync = () => this._syncView();
+        const adjust = controls._stateAdjustment;
+        this._signals = [
+            [adjust, adjust.connect('notify::value', sync)],
+            [Main.overview, Main.overview.connect('shown', sync)],
+            [Main.overview, Main.overview.connect('hidden', sync)],
+            [Main.overview, Main.overview.connect('hiding', sync)],
+            [Main.overview, Main.overview.connect('showing', () => this._fixShowAppsIcon())],
+            [controls._searchController, controls._searchController.connect('notify::search-active', sync)],
+        ];
+        this._fixShowAppsIcon();
+        this._syncView();
     }
 
     disable() {
-        this._disabling = true;
+        for (const [object, id] of this._signals)
+            object.disconnect(id);
+        this._signals = [];
 
-        for (const id of [this._positionId, this._settleId, this._initRetryId]) {
-            if (id)
-                GLib.source_remove(id);
-        }
-        this._positionId = 0;
-        this._settleId = 0;
-        this._initRetryId = 0;
-
-        for (const [icon, name] of this._showAppsIcons ?? [])
+        for (const [icon, {name, destroyId}] of this._dockIcons) {
+            icon.disconnect(destroyId);
             icon.iconName = name;
-        this._showAppsIcons = null;
-
-        for (const [obj, id] of this._connections ?? [])
-            obj.disconnect(id);
-        this._connections = null;
-
-        if (this._stateAdjustment && this._onStateChangedId)
-            this._stateAdjustment.disconnect(this._onStateChangedId);
-        this._onStateChangedId = 0;
-
-        this._unpatchShouldShow();
-        this._unpatchAppGridBox();
-
-        this._addTile?.destroy();
-        this._removeTile?.destroy();
-        this._addTile = null;
-        this._removeTile = null;
-
-        if (this._workspacesDisplay) {
-            this._workspacesDisplay.visible = true;
-            this._workspacesDisplay.reactive = true;
         }
-        this._workspacesDisplay = null;
+        this._dockIcons.clear();
 
-        if (this._box) {
-            this._box._wcSuppress = false;
-            this._box._updateShouldShow?.();
+        const controls = this._controls;
+        controls.remove_style_class_name(FRAME_CLASS);
+        const thumbnails = controls._thumbnailsBox;
+        this._restoreLayout();
+        this._restoreLayout = null;
+        thumbnails._updateShouldShow();
+        controls.layout_manager.layout_changed();
+
+        this._workspaceStrip.destroy();
+        this._workspaceStrip = null;
+        if (Main.overview.visibleTarget) {
+            controls._workspacesDisplay.show();
+            controls._workspacesDisplay.reactive = !controls._searchController.searchActive;
         }
-        this._box = null;
-        this._layout = null;
-        this._stateAdjustment = null;
-
-        this._wm = null;
-        this._workspaces = null;
-        this._settings = null;
-        this._mutterSettings = null;
-        this._initialized = false;
+        this._controls = null;
     }
 
-    _tryInit() {
-        if (this._initialized || this._disabling)
-            return;
-        if (++this._initTries > 300)
-            return;
+    _patchOverviewLayout() {
+        const {layout_manager: layout, _thumbnailsBox: thumbnails} = this._controls;
+        const layoutProto = Object.getPrototypeOf(layout);
+        const strip = this._workspaceStrip;
+        const controls = this._controls;
+        const originalShouldShow = Object.getOwnPropertyDescriptor(thumbnails, '_updateShouldShow');
+        const originalLayout = Object.getOwnPropertyDescriptor(layout, '_computeWorkspacesBoxForState');
 
-        const controls = Main.overview?._overview?.controls;
-        if (!controls?._thumbnailsBox || !controls?.layout_manager) {
-            if (this._initTries === 1)
-                log('[workspace-control] overview not ready; waiting');
-            this._retry('_initRetryId', () => this._tryInit());
-            return;
-        }
-
-        this._initialized = true;
-        this._box = controls._thumbnailsBox;
-        this._layout = controls.layout_manager;
-        this._workspacesDisplay = controls._workspacesDisplay ?? null;
-        this._stateAdjustment = controls._stateAdjustment ?? null;
-        log(`[workspace-control] init: thumbs=${!!this._box} layout=${!!this._layout} wsDisplay=${!!this._workspacesDisplay}`);
-
-        this._addTile = this._makeTile('list-add-symbolic', () => this._add());
-        this._removeTile = this._makeTile('list-remove-symbolic', () => this._remove());
-        this._box.add_child(this._addTile);
-        this._box.add_child(this._removeTile);
-        this._box.set_child_above_sibling(this._addTile, null);
-        this._box.set_child_above_sibling(this._removeTile, null);
-
-        this._patchShouldShow();
-        this._patchAppGridBox();
-        this._connect();
-        this._refresh();
-        this._overrideShowAppsIcon();
-    }
-
-    _retry(key, callback) {
-        if (this[key] || this._disabling)
-            return;
-        this[key] = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 200, () => {
-            this[key] = 0;
-            callback();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    _on(emitter, signal, callback) {
-        this._connections.push([emitter, emitter.connect(signal, callback)]);
-    }
-
-    _makeTile(iconName, onClick) {
-        const tile = new St.Button({
-            style_class: 'workspace-thumbnail workspace-control-tile',
-            reactive: true,
-            can_focus: true,
-            child: new St.Icon({
-                icon_name: iconName,
-                style_class: 'workspace-control-tile-icon',
-                icon_size: 16,
-            }),
-        });
-        tile.connect('clicked', onClick);
-        return tile;
-    }
-
-    _connect() {
-        this._on(this._wm, 'notify::n-workspaces', () => {
-            this._box._updateShouldShow?.();
-            this._refresh();
-        });
-        this._on(this._settings, 'changed::num-workspaces', () => this._refresh());
-        this._on(this._mutterSettings, 'changed::dynamic-workspaces', () => {
-            this._box._updateShouldShow?.();
-            this._refresh();
-        });
-        this._on(this._box, 'notify::allocation', () => this._schedulePosition());
-        this._on(this._box, 'notify::expand-fraction', () => this._schedulePosition());
-        this._on(Main.overview, 'showing', () => {
-            this._box._updateShouldShow?.();
-            this._overrideShowAppsIcon();
-            this._syncAppGrid();
-            this._settle();
-        });
-        this._on(Main.overview, 'shown', () => this._settle());
-        this._on(Main.overview, 'hidden', () => this._schedulePosition());
-
-        if (this._stateAdjustment) {
-            this._onStateChangedId =
-                this._stateAdjustment.connect('notify::value', () => this._syncAppGrid());
-            this._syncAppGrid();
-        }
-    }
-
-    _patchShouldShow() {
-        const proto = WorkspaceThumbnail.ThumbnailsBox.prototype;
-        const self = this;
-        this._origUpdateShouldShow = proto._updateShouldShow;
-        proto._updateShouldShow = function () {
-            self._origUpdateShouldShow.call(this);
-            const want = !this._wcSuppress;
-            if (this._shouldShow !== want) {
-                this._shouldShow = want;
+        thumbnails._updateShouldShow = function () {
+            if (controls._stateAdjustment.getStateTransitionParams().finalState === APP_GRID) {
+                if (this._shouldShow) {
+                    this._shouldShow = false;
+                    this.notify('should-show');
+                }
+            } else if (!this._shouldShow) {
+                this._shouldShow = true;
                 this.notify('should-show');
             }
         };
-        proto._updateShouldShow._wcOriginal = this._origUpdateShouldShow;
-        this._box._updateShouldShow();
-    }
 
-    _unpatchShouldShow() {
-        if (!this._origUpdateShouldShow)
-            return;
-        const proto = WorkspaceThumbnail.ThumbnailsBox.prototype;
-        if (proto._updateShouldShow?._wcOriginal === this._origUpdateShouldShow)
-            proto._updateShouldShow = this._origUpdateShouldShow;
-        this._origUpdateShouldShow = null;
-    }
-
-    _patchAppGridBox() {
-        const layout = this._layout;
-        this._origComputeWorkspacesBox = layout._computeWorkspacesBoxForState;
-        const orig = this._origComputeWorkspacesBox;
-        layout._computeWorkspacesBoxForState = function (state, box, ...args) {
-            const result = orig.call(this, state, box, ...args);
-            if (state === APP_GRID_STATE)
+        layout._computeWorkspacesBoxForState = function (state, box, searchHeight, dashHeight, thumbnailsHeight, spacing) {
+            const picker = state === WINDOW_PICKER;
+            const captions = picker && thumbnailsHeight > 0 ? strip.captionHeight + 4 : 0;
+            const computeBox = originalLayout?.value ?? layoutProto._computeWorkspacesBoxForState;
+            const result = computeBox.call(this, state, box, searchHeight, dashHeight, thumbnailsHeight + captions, spacing);
+            if (state === APP_GRID)
                 result.set_size(result.get_width(), 0);
             return result;
         };
-    }
 
-    _unpatchAppGridBox() {
-        if (this._layout && this._origComputeWorkspacesBox)
-            this._layout._computeWorkspacesBoxForState = this._origComputeWorkspacesBox;
-        this._origComputeWorkspacesBox = null;
-    }
-
-    _syncAppGrid() {
-        if (!this._stateAdjustment || !this._box)
-            return;
-        const appGrid = this._stateAdjustment.value >= APP_GRID_STATE - 0.5;
-
-        // Apply every time, not only on change: ControlsManager.prepareToEnterOverview()
-        // calls _workspacesDisplay.show(), so an early return would leave it visible.
-        this._box._wcSuppress = appGrid;
-        this._box._updateShouldShow?.();
-        // Zeroing the box height alone does not hide the workspaces view: WorkspacesDisplay
-        // has no clip_to_allocation, so its children paint past the degenerate box. Hide it.
-        if (this._workspacesDisplay) {
-            this._workspacesDisplay.visible = !appGrid;
-            this._workspacesDisplay.reactive = !appGrid;
-        }
-
-        if (appGrid !== this._appGrid) {
-            this._appGrid = appGrid;
-            log(`[workspace-control] app-grid=${appGrid}`);
-        }
-        this._schedulePosition();
-    }
-
-    _count() {
-        return this._wm.get_n_workspaces();
-    }
-
-    _refresh() {
-        const canRemove = this._count() > 1;
-        this._removeTile.reactive = canRemove;
-        this._removeTile.opacity = canRemove ? 255 : 90;
-        this._schedulePosition();
-        this._settle();
-    }
-
-    _settle() {
-        if (this._settleId)
-            GLib.source_remove(this._settleId);
-        this._settleId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 300, () => {
-            this._settleId = 0;
-            this._positionTiles();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    _overrideShowAppsIcon() {
-        const showApps = Main.overview?.dash?._showAppsIcon;
-        const icon = showApps?._iconActor ?? showApps?.icon ?? null;
-        if (!icon) {
-            log('[workspace-control] show-apps icon not found');
-            return;
-        }
-        this._showAppsIcons ??= new Map();
-        if (!this._showAppsIcons.has(icon))
-            this._showAppsIcons.set(icon, icon.iconName);
-        icon.iconName = 'view-grid-symbolic';
-        log(`[workspace-control] show-apps icon set (was ${this._showAppsIcons.get(icon)})`);
-    }
-
-    _schedulePosition() {
-        if (this._positionId)
-            return;
-        this._positionId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-            this._positionId = 0;
-            this._positionTiles();
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
-    _positionTiles() {
-        const box = this._box;
-        const thumbnails = box?._thumbnails;
-
-        for (const thumbnail of thumbnails ?? []) {
-            if (!thumbnail._wcTracked) {
-                thumbnail._wcTracked = true;
-                thumbnail.connectObject('notify::allocation',
-                    () => this._schedulePosition(), thumbnail);
-            }
-        }
-
-        if (!box || !this._addTile || !thumbnails || thumbnails.length === 0 ||
-            !box.visible || box._wcSuppress) {
-            this._addTile?.hide();
-            this._removeTile?.hide();
-            return;
-        }
-
-        const last = thumbnails[thumbnails.length - 1];
-        const width = Math.round(last.width);
-        const height = Math.round(last.height);
-        if (width <= 0 || height <= 0)
-            return;
-
-        const iconSize = Math.max(10, Math.min(24, Math.round(height * 0.4)));
-        this._addTile.child.icon_size = iconSize;
-        this._removeTile.child.icon_size = iconSize;
-
-        const x = Math.round(last.x + width + TILE_GAP);
-        const y = Math.round(last.y);
-
-        const place = (actor, ax) => {
-            const actorBox = new Clutter.ActorBox();
-            actorBox.set_origin(ax, y);
-            actorBox.set_size(width, height);
-            actor.allocate(actorBox);
-            actor.show();
+        this._restoreLayout = () => {
+            if (originalShouldShow)
+                Object.defineProperty(thumbnails, '_updateShouldShow', originalShouldShow);
+            else
+                delete thumbnails._updateShouldShow;
+            if (originalLayout)
+                Object.defineProperty(layout, '_computeWorkspacesBoxForState', originalLayout);
+            else
+                delete layout._computeWorkspacesBoxForState;
         };
+    }
 
-        place(this._addTile, x);
-        place(this._removeTile, x + width + TILE_GAP);
+    _syncView() {
+        const controls = this._controls;
+        const {finalState} = controls._stateAdjustment.getStateTransitionParams();
+        const active = Main.overview.visibleTarget;
+        const picker = active && finalState === WINDOW_PICKER;
+        const apps = finalState === APP_GRID;
+        const searching = controls._searchController.searchActive;
+        const thumbnails = controls._thumbnailsBox;
 
-        if (!this._loggedPosition) {
-            this._loggedPosition = true;
-            log(`[workspace-control] positioned: n=${thumbnails.length} w=${width} h=${height} x=${x} y=${y}`);
+        this._workspaceStrip.interactive = picker && !searching;
+        thumbnails._updateShouldShow();
+        if (apps) {
+            controls._workspacesDisplay.hide();
+            controls._workspacesDisplay.reactive = false;
+        } else if (active) {
+            controls._workspacesDisplay.show();
+            controls._workspacesDisplay.reactive = !searching;
         }
+
+        if (picker)
+            controls.add_style_class_name(FRAME_CLASS);
+        else
+            controls.remove_style_class_name(FRAME_CLASS);
     }
 
-    _add() {
-        this._workspaces.add(false, global.get_current_time());
-    }
-
-    _remove() {
-        const last = this._wm.get_workspace_by_index(this._count() - 1);
-        this._workspaces.remove(last, global.get_current_time());
+    _fixShowAppsIcon() {
+        const showApps = Main.overview.dash?._showAppsIcon;
+        const icon = showApps?._iconActor ?? showApps?.icon;
+        if (!icon || icon.iconName !== 'view-app-grid-user-symbolic')
+            return;
+        if (!this._dockIcons.has(icon)) {
+            const destroyId = icon.connect('destroy', () => this._dockIcons.delete(icon));
+            this._dockIcons.set(icon, {name: icon.iconName, destroyId});
+        }
+        icon.iconName = 'view-grid-symbolic';
     }
 }
