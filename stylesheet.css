@@ -79,3 +79,23 @@
 .workspace-control-picker .window-caption {
   background-color: #252a34;
 }
+
+.workspace-control-switcher .switcher-list {
+  padding: 12px;
+  border: 1px solid rgba(220, 230, 246, 0.25);
+  border-radius: 18px;
+  background-color: #232833;
+}
+
+.workspace-control-switcher .switcher-list .item-box {
+  border-radius: 11px;
+}
+
+.workspace-control-switcher .switcher-list .item-box:selected {
+  color: #f5f7fc;
+  background-color: #3b4d67;
+}
+
+.workspace-control-switcher .switcher-list .item-box:outlined {
+  box-shadow: inset 0 0 0 2px #a6bbd8;
+}

@@ -2,6 +2,9 @@
   "uuid": "workspace-control@ricing.local",
   "name": "Workspace Control",
   "description": "Manage named workspaces from the Overview, with separate shortcuts for Apps and Workspaces.",
-  "shell-version": ["50"],
-  "version": 3
+  "shell-version": [
+    "50"
+  ],
+  "version": 3,
+  "settings-schema": "org.gnome.shell.extensions.workspace-control"
 }

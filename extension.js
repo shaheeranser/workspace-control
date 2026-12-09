@@ -1,9 +1,11 @@
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 
-import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
 
+import {installWindowIntegration} from './windowIntegration.js';
 import {OverviewNavigation} from './navigation.js';
 import {Workspaces} from './workspaces.js';
 import {WorkspaceStrip} from './workspaceStrip.js';
@@ -13,35 +15,79 @@ const FRAME_CLASS = 'workspace-control-picker';
 
 export default class WorkspaceControl extends Extension {
     enable() {
-        const controls = Main.overview._overview.controls;
-        this._controls = controls;
+        this._controls = Main.overview._overview.controls;
+        this._navigation = new OverviewNavigation(this._controls);
+        this._settings = this.getSettings();
+        this._injections = new InjectionManager();
+        this._signals = [];
+        installWindowIntegration(this._injections, this._settings);
+
+        const prepare = () => {
+            if (Main.layoutManager._startingUp)
+                return;
+            if (!this._workspaceStrip)
+                this._initializeOverview();
+            this._fixShowAppsIcon();
+            this._syncView(true);
+        };
+        const prepareVisible = () => {
+            if (this._startupIdle)
+                return;
+            this._startupIdle = GLib.idle_add_once(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                this._startupIdle = 0;
+                if (Main.overview.visibleTarget)
+                    prepare();
+            });
+        };
+        this._connect(Main.overview, 'showing', prepare);
+        this._connect(Main.layoutManager, 'startup-complete', prepareVisible);
+        if (Main.overview.visibleTarget && !Main.layoutManager._startingUp)
+            prepareVisible();
+    }
+
+    _connect(object, signal, callback) {
+        this._signals.push([object, object.connect(signal, callback)]);
+    }
+
+    _initializeOverview() {
+        const controls = this._controls;
         this._dockActors = new Map();
         this._dockIcons = new Map();
         this._workspaceStrip = new WorkspaceStrip(controls._thumbnailsBox, new Workspaces());
-        this._navigation = new OverviewNavigation(controls);
         this._patchOverviewLayout();
 
         const sync = () => this._syncView();
-        const adjust = controls._stateAdjustment;
-        this._signals = [
-            [adjust, adjust.connect('notify::value', sync)],
-            [Main.overview, Main.overview.connect('shown', sync)],
-            [Main.overview, Main.overview.connect('hidden', sync)],
-            [Main.overview, Main.overview.connect('hiding', sync)],
-            [Main.overview, Main.overview.connect('showing', () => this._fixShowAppsIcon())],
-            [controls._searchController, controls._searchController.connect('notify::search-active', sync)],
-        ];
-        this._fixShowAppsIcon();
-        this._syncView();
+        this._connect(controls._stateAdjustment, 'notify::value', sync);
+        this._connect(controls._searchController, 'notify::search-active', sync);
+        this._connect(Main.overview, 'hiding', sync);
+        this._connect(Main.overview, 'hidden', sync);
+        this._connect(Main.overview, 'shown', () => this._syncView(true));
+        this._connect(Main.uiGroup, 'child-added', (_group, actor) => {
+            if (actor.name === 'dashtodockContainer' && this._viewState?.picker)
+                this._hideDockActor(actor);
+        });
     }
 
     disable() {
+        if (this._startupIdle) {
+            GLib.source_remove(this._startupIdle);
+            this._startupIdle = 0;
+        }
         for (const [object, id] of this._signals)
             object.disconnect(id);
-        this._signals = [];
 
         this._navigation.destroy();
+        this._injections.clear();
+        if (this._workspaceStrip)
+            this._restoreOverview();
         this._navigation = null;
+        this._injections = null;
+        this._controls = null;
+        this._settings = null;
+        this._signals = [];
+    }
+
+    _restoreOverview() {
         this._restoreDock();
         for (const [icon, {name, destroyId}] of this._dockIcons) {
             icon.disconnect(destroyId);
@@ -51,19 +97,18 @@ export default class WorkspaceControl extends Extension {
 
         const controls = this._controls;
         controls.remove_style_class_name(FRAME_CLASS);
-        const thumbnails = controls._thumbnailsBox;
         this._restoreLayout();
         this._restoreLayout = null;
-        thumbnails._updateShouldShow();
+        controls._thumbnailsBox._updateShouldShow();
         controls.layout_manager.layout_changed();
 
         this._workspaceStrip.destroy();
         this._workspaceStrip = null;
+        this._viewState = null;
         if (Main.overview.visibleTarget) {
             controls._workspacesDisplay.show();
             controls._workspacesDisplay.reactive = !controls._searchController.searchActive;
         }
-        this._controls = null;
     }
 
     _patchOverviewLayout() {
@@ -108,15 +153,20 @@ export default class WorkspaceControl extends Extension {
         };
     }
 
-    _syncView() {
+    _syncView(force = false) {
         const controls = this._controls;
         const {finalState} = controls._stateAdjustment.getStateTransitionParams();
         const active = Main.overview.visibleTarget;
         const picker = active && finalState === WINDOW_PICKER;
         const apps = finalState === APP_GRID;
         const searching = controls._searchController.searchActive;
-        const thumbnails = controls._thumbnailsBox;
+        const previous = this._viewState;
+        if (!force && previous?.active === active && previous.picker === picker &&
+            previous.apps === apps && previous.searching === searching)
+            return;
+        this._viewState = {active, picker, apps, searching};
 
+        const thumbnails = controls._thumbnailsBox;
         this._workspaceStrip.interactive = picker && !searching;
         thumbnails._updateShouldShow();
         if (apps) {
@@ -141,13 +191,16 @@ export default class WorkspaceControl extends Extension {
         const dash = Main.overview.dash;
         if (docks.length === 0 && dash instanceof Clutter.Actor)
             docks.push(dash);
-        for (const dock of docks) {
-            if (!dock.visible)
-                continue;
-            if (!this._dockActors.has(dock))
-                this._dockActors.set(dock, dock.connect('destroy', () => this._dockActors.delete(dock)));
-            dock.hide();
-        }
+        for (const dock of docks)
+            this._hideDockActor(dock);
+    }
+
+    _hideDockActor(dock) {
+        if (!dock.visible)
+            return;
+        if (!this._dockActors.has(dock))
+            this._dockActors.set(dock, dock.connect('destroy', () => this._dockActors.delete(dock)));
+        dock.hide();
     }
 
     _restoreDock() {

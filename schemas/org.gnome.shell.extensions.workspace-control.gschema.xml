@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.workspace-control" path="/org/gnome/shell/extensions/workspace-control/">
+    <key name="workspace-local-launches" type="b">
+      <default>true</default>
+      <summary>Keep Shell app launches on the active workspace</summary>
+    </key>
+  </schema>
+</schemalist>
