@@ -7,15 +7,16 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as WorkspaceThumbnail from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const MAX_WORKSPACES = 36;
+import {Workspaces} from './workspaces.js';
 const TILE_GAP = 6;
 const APP_GRID_STATE = 2;
 
 export default class WorkspaceControlExtension extends Extension {
     enable() {
         this._disabling = false;
-        this._wm = global.workspace_manager;
-        this._settings = new Gio.Settings({schema_id: 'org.gnome.desktop.wm.preferences'});
+        this._workspaces = new Workspaces();
+        this._wm = this._workspaces.manager;
+        this._settings = this._workspaces.settings;
         this._mutterSettings = new Gio.Settings({schema_id: 'org.gnome.mutter'});
 
         this._connections = [];
@@ -78,6 +79,7 @@ export default class WorkspaceControlExtension extends Extension {
         this._stateAdjustment = null;
 
         this._wm = null;
+        this._workspaces = null;
         this._settings = null;
         this._mutterSettings = null;
         this._initialized = false;
@@ -241,10 +243,6 @@ export default class WorkspaceControlExtension extends Extension {
         this._schedulePosition();
     }
 
-    _isDynamic() {
-        return this._mutterSettings.get_boolean('dynamic-workspaces');
-    }
-
     _count() {
         return this._wm.get_n_workspaces();
     }
@@ -341,21 +339,11 @@ export default class WorkspaceControlExtension extends Extension {
     }
 
     _add() {
-        if (this._isDynamic()) {
-            this._wm.appendNewWorkspace(true);
-            return;
-        }
-        this._settings.set_int('num-workspaces', Math.min(MAX_WORKSPACES, this._count() + 1));
+        this._workspaces.add(false, global.get_current_time());
     }
 
     _remove() {
-        const count = this._count();
-        if (count <= 1)
-            return;
-        if (this._isDynamic()) {
-            this._wm.removeWorkspace(this._wm.get_workspace_by_index(count - 1));
-            return;
-        }
-        this._settings.set_int('num-workspaces', count - 1);
+        const last = this._wm.get_workspace_by_index(this._count() - 1);
+        this._workspaces.remove(last, global.get_current_time());
     }
 }
