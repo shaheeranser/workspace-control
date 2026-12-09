@@ -1,9 +1,7 @@
 {
   "uuid": "workspace-control@ricing.local",
   "name": "Workspace Control",
-  "description": "Manage named workspaces from the Overview.",
-  "shell-version": [
-    "50"
-  ],
-  "version": 2
+  "description": "Manage named workspaces from the Overview, with separate shortcuts for Apps and Workspaces.",
+  "shell-version": ["50"],
+  "version": 3
 }

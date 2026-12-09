@@ -1,7 +1,10 @@
+import Clutter from 'gi://Clutter';
+
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
 
+import {OverviewNavigation} from './navigation.js';
 import {Workspaces} from './workspaces.js';
 import {WorkspaceStrip} from './workspaceStrip.js';
 
@@ -12,8 +15,10 @@ export default class WorkspaceControl extends Extension {
     enable() {
         const controls = Main.overview._overview.controls;
         this._controls = controls;
+        this._dockActors = new Map();
         this._dockIcons = new Map();
         this._workspaceStrip = new WorkspaceStrip(controls._thumbnailsBox, new Workspaces());
+        this._navigation = new OverviewNavigation(controls);
         this._patchOverviewLayout();
 
         const sync = () => this._syncView();
@@ -35,6 +40,9 @@ export default class WorkspaceControl extends Extension {
             object.disconnect(id);
         this._signals = [];
 
+        this._navigation.destroy();
+        this._navigation = null;
+        this._restoreDock();
         for (const [icon, {name, destroyId}] of this._dockIcons) {
             icon.disconnect(destroyId);
             icon.iconName = name;
@@ -82,7 +90,7 @@ export default class WorkspaceControl extends Extension {
             const picker = state === WINDOW_PICKER;
             const captions = picker && thumbnailsHeight > 0 ? strip.captionHeight + 4 : 0;
             const computeBox = originalLayout?.value ?? layoutProto._computeWorkspacesBoxForState;
-            const result = computeBox.call(this, state, box, searchHeight, dashHeight, thumbnailsHeight + captions, spacing);
+            const result = computeBox.call(this, state, box, searchHeight, picker ? 0 : dashHeight, thumbnailsHeight + captions, spacing);
             if (state === APP_GRID)
                 result.set_size(result.get_width(), 0);
             return result;
@@ -119,10 +127,35 @@ export default class WorkspaceControl extends Extension {
             controls._workspacesDisplay.reactive = !searching;
         }
 
-        if (picker)
+        if (picker) {
             controls.add_style_class_name(FRAME_CLASS);
-        else
+            this._hideDock();
+        } else {
             controls.remove_style_class_name(FRAME_CLASS);
+            this._restoreDock();
+        }
+    }
+
+    _hideDock() {
+        const docks = Main.uiGroup.get_children().filter(actor => actor.name === 'dashtodockContainer');
+        const dash = Main.overview.dash;
+        if (docks.length === 0 && dash instanceof Clutter.Actor)
+            docks.push(dash);
+        for (const dock of docks) {
+            if (!dock.visible)
+                continue;
+            if (!this._dockActors.has(dock))
+                this._dockActors.set(dock, dock.connect('destroy', () => this._dockActors.delete(dock)));
+            dock.hide();
+        }
+    }
+
+    _restoreDock() {
+        for (const [dock, destroyId] of this._dockActors) {
+            dock.disconnect(destroyId);
+            dock.show();
+        }
+        this._dockActors.clear();
     }
 
     _fixShowAppsIcon() {
