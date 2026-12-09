@@ -1,0 +1,18 @@
+#!/usr/bin/gjs -m
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import System from 'system';
+
+try {
+    Gio.DBus.session.call_sync('org.gnome.Shell',
+        '/org/gnome/Shell/Extensions/WorkspaceControl',
+        'org.gnome.Shell.Extensions.WorkspaceControl', 'Open',
+        new GLib.Variant('(s)', [ARGV[0] ?? '']), null, Gio.DBusCallFlags.NONE, 3000, null);
+} catch {
+    const message = 'Workspace browser routing is unavailable. Sign in with Workspace Control enabled.';
+    printerr(message);
+    try {
+        Gio.Subprocess.new(['notify-send', 'Workspace Control', message], Gio.SubprocessFlags.NONE);
+    } catch {}
+    System.exit(1);
+}

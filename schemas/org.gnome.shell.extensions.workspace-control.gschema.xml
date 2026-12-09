@@ -1,9 +1,21 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
   <schema id="org.gnome.shell.extensions.workspace-control" path="/org/gnome/shell/extensions/workspace-control/">
     <key name="workspace-local-launches" type="b">
       <default>true</default>
       <summary>Keep Shell app launches on the active workspace</summary>
+    </key>
+    <key name="browser-command" type="s">
+      <default>''</default>
+      <summary>Path to a Chromium-based browser executable</summary>
+    </key>
+    <key name="browser-profile-ids" type="as">
+      <default>[]</default>
+      <summary>Browser profile IDs in workspace order</summary>
+    </key>
+    <key name="browser-router-pending" type="b">
+      <default>false</default>
+      <summary>Activate the installed workspace browser handler</summary>
     </key>
   </schema>
 </schemalist>

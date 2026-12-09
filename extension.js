@@ -5,6 +5,7 @@ import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extension
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {ControlsState} from 'resource:///org/gnome/shell/ui/overviewControls.js';
 
+import {BrowserRouter} from './browserRouter.js';
 import {installWindowIntegration} from './windowIntegration.js';
 import {OverviewNavigation} from './navigation.js';
 import {Workspaces} from './workspaces.js';
@@ -21,6 +22,7 @@ export default class WorkspaceControl extends Extension {
         this._injections = new InjectionManager();
         this._signals = [];
         installWindowIntegration(this._injections, this._settings);
+        this._browserRouter = new BrowserRouter(this._settings);
 
         const prepare = () => {
             if (Main.layoutManager._startingUp)
@@ -76,10 +78,12 @@ export default class WorkspaceControl extends Extension {
         for (const [object, id] of this._signals)
             object.disconnect(id);
 
+        this._browserRouter.destroy();
         this._navigation.destroy();
         this._injections.clear();
         if (this._workspaceStrip)
             this._restoreOverview();
+        this._browserRouter = null;
         this._navigation = null;
         this._injections = null;
         this._controls = null;
