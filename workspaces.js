@@ -2,6 +2,10 @@ import Gio from 'gi://Gio';
 
 export const MAX_WORKSPACES = 36;
 
+export function listWorkspaces(manager) {
+    return Array.from({length: manager.n_workspaces}, (_, index) => manager.get_workspace_by_index(index));
+}
+
 export class Workspaces {
     constructor() {
         this.manager = global.workspace_manager;

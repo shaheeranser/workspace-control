@@ -9,7 +9,8 @@ import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {ThumbnailsBox, WorkspaceThumbnail} from 'resource:///org/gnome/shell/ui/workspaceThumbnail.js';
 
-import {MAX_WORKSPACES} from './workspaces.js';
+import {ThumbnailWallpapers} from './wallpapers.js';
+import {listWorkspaces, MAX_WORKSPACES} from './workspaces.js';
 
 const STRIP_CLASS = 'workspace-control-strip';
 const THUMBNAIL_SCALE = 0.105;
@@ -21,6 +22,7 @@ export class WorkspaceStrip {
         this._workspaces = workspaces;
         this._manager = workspaces.manager;
         this._rows = new Map();
+        this._wallpapers = new ThumbnailWallpapers();
         this._buttons = new WeakSet();
         this._menuManager = new PopupMenu.PopupMenuManager(this);
         this._originalScale = box._maxThumbnailScale;
@@ -70,6 +72,7 @@ export class WorkspaceStrip {
             row.close.destroy();
         }
         this._rows.clear();
+        this._wallpapers.destroy();
         this._add.destroy();
         this._box._maxThumbnailScale = this._originalScale;
         this._box.remove_style_class_name(STRIP_CLASS);
@@ -117,6 +120,7 @@ export class WorkspaceStrip {
 
     _addRow(thumbnail) {
         const workspace = thumbnail.metaWorkspace;
+        this._wallpapers.add(thumbnail);
         const title = new St.Button({
             style_class: 'workspace-control-caption',
             can_focus: true,
@@ -164,6 +168,7 @@ export class WorkspaceStrip {
 
         const destroyId = thumbnail.connect('destroy', () => {
             this._rows.delete(thumbnail);
+            this._wallpapers.remove(thumbnail);
             title.destroy();
             close.destroy();
         });
@@ -228,7 +233,7 @@ export class WorkspaceStrip {
             menu.addAction('Remove workspace', () => remove(null));
             if (this._workspaces.windows(workspace).length > 0) {
                 const targets = new PopupMenu.PopupSubMenuMenuItem('Move windows and remove');
-                for (const destination of this._manager.get_workspaces()) {
+                for (const destination of listWorkspaces(this._manager)) {
                     if (destination !== workspace)
                         targets.menu.addAction(this._workspaces.name(destination), () => remove(destination));
                 }

@@ -51,6 +51,15 @@ export class OverviewNavigation {
         }
     }
 
+    _completeSwipe(view) {
+        if (Main.actionMode === Shell.ActionMode.NORMAL && !Main.overview.visibleTarget)
+            this._open(view);
+        else if (Main.actionMode === Shell.ActionMode.OVERVIEW &&
+            Main.overview.visibleTarget && this._view() !== view &&
+            !this._controls.appDisplay._displayingDialog)
+            Main.overview.hide();
+    }
+
     _handleEvent(event) {
         if (event.type() === Clutter.EventType.KEY_PRESS) {
             if (event.get_key_symbol() !== Clutter.KEY_Escape ||
@@ -87,7 +96,7 @@ export class OverviewNavigation {
         } else {
             this._swipe = null;
             if (phase === END && swipe.axis === 'vertical' && Math.abs(swipe.y) >= SWIPE_THRESHOLD)
-                this._open(swipe.y < 0 ? APP_GRID : WINDOW_PICKER);
+                this._completeSwipe(swipe.y < 0 ? APP_GRID : WINDOW_PICKER);
         }
 
         return swipe.axis === 'vertical' ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
